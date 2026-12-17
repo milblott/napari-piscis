@@ -77,7 +77,7 @@ class DummyWorker:
 # ---------- Autouse fixture: stub PISCIS & utils for pure logic tests ----------
 
 @pytest.fixture(autouse=True)
-def stub_piscis_and_utils(monkeypatch):
+def stub_piscis_and_utils(monkeypatch, tmp_path):
     """
     Stub Piscis, pad_and_stack, rgb2gray for run_inference_logic tests.
     piscis_inference tests will override piscis_worker directly, so they
@@ -110,6 +110,7 @@ def stub_piscis_and_utils(monkeypatch):
         pass
 
     assert w.DEPENDENCIES_INSTALLED
+    monkeypatch.setattr(w, "MODELS_DIR", tmp_path)
     monkeypatch.setattr(w, "Piscis", DummyPiscis)
     monkeypatch.setattr(w, "PiscisLegacy", DummyPiscisLegacy)
     monkeypatch.setattr(w, "pad_and_stack", dummy_pad_and_stack)
@@ -121,6 +122,21 @@ def stub_piscis_and_utils(monkeypatch):
 def test_load_model_routes_legacy_and_current():
     assert type(w.load_model("20230905")) is w.PiscisLegacy
     assert type(w.load_model("20251212")) is w.Piscis
+
+
+def test_load_model_downloads_torch_weights_for_old_cache(monkeypatch, tmp_path):
+    cached_jax_weights = tmp_path / "20230905"
+    cached_jax_weights.touch()
+    downloads = []
+    monkeypatch.setattr(w, "download_pretrained_model", downloads.append)
+
+    w.load_model("20230905")
+    assert downloads == ["20230905"]
+    assert cached_jax_weights.is_file()
+
+    (tmp_path / "20230905.pt").touch()
+    w.load_model("20230905")
+    assert downloads == ["20230905"]
 
 
 # ---------- infer_img_axes Tests ----------

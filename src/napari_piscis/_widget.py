@@ -13,6 +13,8 @@ from loguru import logger
 try:
     from skimage.color import rgb2gray
     from piscis import Piscis, PiscisLegacy
+    from piscis.downloads import download_pretrained_model
+    from piscis.paths import MODELS_DIR
     from piscis.utils import pad_and_stack
     DEPENDENCIES_INSTALLED = True
 except ImportError as e:
@@ -32,6 +34,11 @@ if TYPE_CHECKING:
 def load_model(model_name: str):
     """Load the 2023 model with its original sum pooling."""
     if model_name == "20230905":
+        # Piscis would try to convert cached JAX weights using optional Flax.
+        jax_weights = MODELS_DIR / model_name
+        torch_weights = jax_weights.with_suffix(".pt")
+        if jax_weights.is_file() and not torch_weights.is_file():
+            download_pretrained_model(model_name)
         return PiscisLegacy(model_name=model_name)
     return Piscis(model_name=model_name)
 
