@@ -175,16 +175,16 @@ def _display_features(viewer: napari.Viewer, features: Any, is_3d_stack: bool, l
     call_button="Run PISCIS",
     layout="vertical",
     image_layer={"label": "Select Input"},
-    model_name={"label": "Model Name", "choices": ["20230905"]},
-    threshold={"label": "Threshold", "min": 0.0, "max": 1.0, "step": 0.1, "value": 1.0, "tooltip": "Minimum pixels for a spot."},
+    model_name={"label": "Model Name", "choices": ["20251212", "20230905"]},
+    threshold={"label": "Threshold", "min": 0.0, "max": 1.0, "step": 0.1, "value": 0.5, "tooltip": "Minimum pixels for a spot."},
     min_distance={"label": "Min Distance", "min": 0, "max": 20, "step": 1, "value": 1},
     intermediates={"label": "Return Feature Maps", "value": False},
 )
 def piscis_inference(
     viewer: napari.Viewer,
     image_layer: "napari.layers.Image",
-    model_name: str = "20230905",
-    threshold: float = 1.0,
+    model_name: str = "20251212",
+    threshold: float = 0.5,
     min_distance: int = 1,
     intermediates: bool = False,
 ):
