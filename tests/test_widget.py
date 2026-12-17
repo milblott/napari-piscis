@@ -95,7 +95,9 @@ def stub_piscis_and_utils(monkeypatch):
             n_stack = batch.shape[0]
             y, x = batch.shape[-2], batch.shape[-1]
             coords = [(i, 0, 0) for i in range(n_stack)]
-            features = np.zeros((n_stack, 4, y, x), dtype=float)
+            if not intermediates:
+                return coords
+            features = np.zeros((n_stack, 3, y, x), dtype=float)
             return coords, features
 
     def dummy_pad_and_stack(imgs):
@@ -104,12 +106,21 @@ def stub_piscis_and_utils(monkeypatch):
     def dummy_rgb2gray(img):
         return img.mean(axis=-1)
 
+    class DummyPiscisLegacy(DummyPiscis):
+        pass
+
+    assert w.DEPENDENCIES_INSTALLED
     monkeypatch.setattr(w, "Piscis", DummyPiscis)
+    monkeypatch.setattr(w, "PiscisLegacy", DummyPiscisLegacy)
     monkeypatch.setattr(w, "pad_and_stack", dummy_pad_and_stack)
     monkeypatch.setattr(w, "rgb2gray", dummy_rgb2gray)
-    monkeypatch.setattr(w, "DEPENDENCIES_INSTALLED", True)
 
     yield
+
+
+def test_load_model_routes_legacy_and_current():
+    assert type(w.load_model("20230905")) is w.PiscisLegacy
+    assert type(w.load_model("20251212")) is w.Piscis
 
 
 # ---------- infer_img_axes Tests ----------
@@ -159,8 +170,21 @@ def test_run_inference_2d_greyscale():
     padded_shape = result["padded_shape"]
 
     assert len(coords) == 1
-    assert features.shape == (1, 4, 16, 16)
+    assert features.shape == (1, 3, 16, 16)
     assert padded_shape[-2:] == img.shape
+
+
+def test_run_inference_without_feature_maps():
+    result = w.run_inference_logic(
+        raw_image=np.zeros((16, 16), dtype=np.float32),
+        model_name="20230905",
+        threshold=0.5,
+        min_distance=2,
+        intermediates=False,
+    )
+
+    assert result["coords"] == [(0, 0, 0)]
+    assert result["features"] is None
 
 
 def test_run_inference_3d_greyscale_zyx():
@@ -184,7 +208,7 @@ def test_run_inference_3d_greyscale_zyx():
 
     assert len(coords) == img.shape[0]
     assert features.shape[0] == img.shape[0]
-    assert features.shape[1] == 4
+    assert features.shape[1] == 3
     assert padded_shape == img.shape
 
 
@@ -208,7 +232,7 @@ def test_run_inference_3d_greyscale_yxz():
     # After moveaxis, batch size should be 8
     assert len(coords) == 8
     assert features.shape[0] == 8
-    assert features.shape[1] == 4
+    assert features.shape[1] == 3
     assert padded_shape == (8, 16, 16)
 
 
@@ -234,7 +258,7 @@ def test_run_inference_2d_color_converts_to_gray():
     padded_shape = result["padded_shape"]
 
     assert len(coords) == 1
-    assert features.shape == (1, 4, 16, 16)
+    assert features.shape == (1, 3, 16, 16)
     assert padded_shape == processed.shape
 
 
@@ -288,55 +312,23 @@ def test_run_inference_unsupported_2d_axes(monkeypatch):
 
 # ---------- _display_features Tests ----------
 
-def test_display_features_2d_adds_expected_images():
+@pytest.mark.parametrize(
+    ("shape", "is_3d_stack"),
+    [((3, 8, 8), False), ((5, 3, 8, 8), True), ((1, 5, 3, 8, 8), True)],
+)
+def test_display_features_adds_correct_channels(shape, is_3d_stack):
     viewer = DummyViewer()
-    layer_name = "Test2D"
+    features = np.arange(np.prod(shape)).reshape(shape)
 
-    feats = np.random.rand(4, 8, 8)  # (channels, y, x)
-    w._display_features(viewer, feats, is_3d_stack=False, layer_name=layer_name)
+    w._display_features(viewer, features, is_3d_stack, "Input")
 
-    assert len(viewer.images) == 4
-    names = {img["name"] for img in viewer.images}
-    expected = {
-        f"Disp Y ({layer_name})",
-        f"Disp X ({layer_name})",
-        f"Labels ({layer_name})",
-        f"Pooled Labels ({layer_name})",
-    }
-    assert names == expected
-    assert all(not img["visible"] for img in viewer.images)
-
-
-def test_display_features_3d_adds_expected_images_4d():
-    viewer = DummyViewer()
-    layer_name = "Test3D4D"
-
-    # (z, channel, y, x)
-    feats_3d = np.random.rand(3, 4, 8, 8)
-    w._display_features(viewer, feats_3d, is_3d_stack=True, layer_name=layer_name)
-
-    assert len(viewer.images) == 4
-    names = {img["name"] for img in viewer.images}
-    expected = {
-        f"Disp Y ({layer_name})",
-        f"Disp X ({layer_name})",
-        f"Labels ({layer_name})",
-        f"Pooled Labels ({layer_name})",
-    }
-    assert names == expected
-    assert all(not img["visible"] for img in viewer.images)
-
-
-def test_display_features_3d_5d_branch():
-    viewer = DummyViewer()
-    layer_name = "Test3D5D"
-
-    # (batch, z, channel, y, x) or similar – triggers ndim==5 path
-    feats_5d = np.random.rand(1, 4, 3, 8, 8)
-    w._display_features(viewer, feats_5d, is_3d_stack=True, layer_name=layer_name)
-
-    # Still should add 4 images
-    assert len(viewer.images) == 4
+    maps = features[0] if len(shape) == 5 else features
+    assert len(viewer.images) == 3
+    for channel, name in enumerate(("Pooled Labels", "Disp Y", "Disp X")):
+        image = viewer.images[channel]
+        assert image["name"] == f"{name} (Input)"
+        assert not image["visible"]
+        np.testing.assert_array_equal(image["data"], maps[..., channel, :, :])
 
 
 def test_display_features_error_path(monkeypatch):
@@ -454,7 +446,7 @@ def test_piscis_inference_success_color_image(monkeypatch):
     # Result mimics run_inference_logic w/ color conversion + intermediates
     fake_result = {
         "coords": np.array([[1, 2]]),
-        "features": np.zeros((1, 4, 8, 8), dtype=float),
+        "features": np.zeros((1, 3, 8, 8), dtype=float),
         "is_3d_stack": False,
         "padded_shape": (1, 8, 8),
         "processed_image": np.ones((8, 8), dtype=float),
@@ -489,8 +481,8 @@ def test_piscis_inference_success_color_image(monkeypatch):
     # Color conversion branch
     assert messages["warning"] is not None
     assert img_layer.visible is False
-    # One grayscale image + 4 feature maps
-    assert len(viewer.images) == 5
+    # One grayscale image and three feature maps.
+    assert len(viewer.images) == 4
     assert len(viewer.points) == 1
     assert any("Detected" in msg for msg in messages["info"])
 

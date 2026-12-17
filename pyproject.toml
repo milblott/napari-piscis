@@ -27,8 +27,7 @@ dependencies = [
   "magicgui>=0.8",
   "numpy",
   "scikit-image",
-  "piscis>=0.2.7",
-  "jax<=0.6.2",
+  "piscis>=1.1,<2",
   "loguru",
 ]
 

@@ -12,12 +12,13 @@ from loguru import logger
 
 try:
     from skimage.color import rgb2gray
-    from piscis import Piscis
+    from piscis import Piscis, PiscisLegacy
     from piscis.utils import pad_and_stack
     DEPENDENCIES_INSTALLED = True
 except ImportError as e:
     DEPENDENCIES_INSTALLED = False
     Piscis = None
+    PiscisLegacy = None
     pad_and_stack = None
     rgb2gray = None
 
@@ -27,6 +28,13 @@ if TYPE_CHECKING:
 
 
 # --- 1. Pure Scientific Logic ---
+
+def load_model(model_name: str):
+    """Load the 2023 model with its original sum pooling."""
+    if model_name == "20230905":
+        return PiscisLegacy(model_name=model_name)
+    return Piscis(model_name=model_name)
+
 
 def infer_img_axes(shape: tuple) -> str:
     """Infers axes (e.g. 'yx', 'zyx') from shape."""
@@ -61,7 +69,7 @@ def run_inference_logic(
     is_3d_stack = 'z' in axes
     
     # 2. Initialize Model
-    model = Piscis(model_name=model_name)
+    model = load_model(model_name)
     
     # 3. Preprocess
     images_batch = None
@@ -91,14 +99,18 @@ def run_inference_logic(
 
     # 5. Predict
     logger.info("PISCIS: Predicting...")
-    coords_pred, features = model.predict(
+    prediction = model.predict(
         images_padded, 
         threshold=threshold, 
         intermediates=intermediates, 
         min_distance=min_distance,
         stack=is_3d_stack
     )
-    
+    if intermediates:
+        coords_pred, features = prediction
+    else:
+        coords_pred, features = prediction, None
+
     return {
         'coords': coords_pred,
         'features': features,
@@ -130,48 +142,20 @@ def piscis_worker(
 # --- 3. Visualization Helper ---
 
 def _display_features(viewer: napari.Viewer, features: Any, is_3d_stack: bool, layer_name: str):
-    """Parses PISCIS feature maps and adds them to the Napari viewer."""
-    features_np = np.array(features)
-    
+    """Add the pooled label and displacement maps returned by Piscis."""
+    features_np = np.asarray(features)
     try:
-        if is_3d_stack:
-            # Handle 3D Stacks
-            if features_np.ndim == 5:
-                feats = features_np[0] 
-            elif features_np.ndim == 4:
-                feats = features_np
-            else:
-                raise ValueError(f"Unexpected 3D shape: {features_np.shape}")
-            
-            if feats.shape[0] >= 2:
-                disp_y = features_np[:, 0, :, :]
-                disp_x = features_np[:, 1, :, :]
-                
-                viewer.add_image(disp_y, name=f"Disp Y ({layer_name})", visible=False)
-                viewer.add_image(disp_x, name=f"Disp X ({layer_name})", visible=False)
+        expected_ndim = 4 if is_3d_stack else 3
+        maps = features_np
+        if maps.ndim == expected_ndim + 1 and maps.shape[0] == 1:
+            maps = maps[0]
+        if maps.ndim != expected_ndim or maps.shape[-3] != 3:
+            raise ValueError(f"Unexpected feature map shape: {features_np.shape}")
 
-            if feats.shape[0] > 2:
-                labels = features_np[:, 2, :, :]
-                viewer.add_image(labels, name=f"Labels ({layer_name})", visible=False)
-                pooled = features_np[:, 3, :, :]
-                viewer.add_image(pooled, name=f"Pooled Labels ({layer_name})", visible=False)
-
-        else:
-            # Handle 2D Images
-            if features_np.ndim == 4:
-                feats = features_np[0]
-            else:
-                feats = features_np
-            
-            if feats.shape[0] >= 2:
-                
-                viewer.add_image(feats[0], name=f"Disp Y ({layer_name})", visible=False)
-                viewer.add_image(feats[1], name=f"Disp X ({layer_name})", visible=False)
-
-            if feats.shape[0] > 2:
-                viewer.add_image(feats[2], name=f"Labels ({layer_name})", visible=False)
-                viewer.add_image(feats[3], name=f"Pooled Labels ({layer_name})", visible=False)
-                
+        for channel, name in enumerate(("Pooled Labels", "Disp Y", "Disp X")):
+            viewer.add_image(
+                maps[..., channel, :, :], name=f"{name} ({layer_name})", visible=False
+            )
     except Exception as e:
         logger.error(f"Error parsing features: {e}")
         show_error(f"Error displaying features: {e}")
